@@ -76,6 +76,17 @@ def foreground(feats: torch.Tensor, obj_protos: torch.Tensor, inner: np.ndarray,
     return (s_obj > s_bg + margin) & allowed
 
 
+def click_distinctness(feats: torch.Tensor, seed: tuple[int, int]) -> float:
+    """1 - mean similarity of the clicked patch to its 8 neighbours. Low (< ~0.15) means the click is on
+    something about one patch wide (e.g. a distant person): it cannot be told apart from its surroundings."""
+    h, w = feats.shape[:2]
+    r, c = seed
+    nb = feats[max(0, r - 1):min(h, r + 2), max(0, c - 1):min(w, c + 2)].reshape(-1, feats.shape[-1])
+    sims = nb @ feats[seed]
+    n = sims.numel() - 1
+    return float(1 - (sims.sum() - 1) / max(n, 1))
+
+
 def segment_click(feats: torch.Tensor, seed: tuple[int, int], cfg) -> np.ndarray:
     """Object region from a single clicked patch.
 

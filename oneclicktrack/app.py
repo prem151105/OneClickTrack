@@ -82,6 +82,8 @@ def preview(video_path, frame_idx, items, model, size):
     _, tracker = build(model, sz, TrackerConfig(), vid, sel, backbone=bb)
     feats = add_selection(bb, tracker, vid, sel, sz)
     vid.release()
+    for w in getattr(tracker, "warnings", []):
+        gr.Warning(w + " (switch Selection mode to Box).")
     results = tracker.step(feats, int(frame_idx), commit=False)
     right = render_similarity(frame, tracker.objects, results)
     for o in tracker.objects:

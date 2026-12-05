@@ -30,7 +30,7 @@ import torch.nn.functional as F
 
 from .config import TrackerConfig
 from .motion import EmaMotion, KalmanCV
-from .segment import (bbox, box_mask, component, object_prototypes, ring, ring_prototypes, segment_box,
+from .segment import (bbox, click_distinctness, box_mask, component, object_prototypes, ring, ring_prototypes, segment_box,
                       segment_click, kmeans)
 
 
@@ -54,6 +54,7 @@ class Track:
     trajectory: list = field(default_factory=list)
     last_keyframe: int = -10 ** 9
     from_box: bool = False
+    distinct: float = 1.0             # click distinctness (low = object about one patch wide)
 
     @property
     def size0(self) -> tuple[int, int]:
@@ -96,6 +97,7 @@ class Tracker:
         self.frame_hw = (1, 1)
         self.patch_px = (1.0, 1.0)
         self._ones = None
+        self.warnings: list[str] = []
 
     # ================================================================== geometry
     def set_geometry(self, grid_hw, frame_hw):
@@ -140,7 +142,9 @@ class Tracker:
             size_px = np.array([x1 - x0, y1 - y0], float)
             box_px = np.array([x0, y0, x1, y1], float)
         else:
-            region = segment_click(feats, self._to_patch(x, y), cfg)
+            seed = self._to_patch(x, y)
+            distinct = click_distinctness(feats, seed)
+            region = segment_click(feats, seed, cfg)
             r0, c0, r1, c1 = bbox(region)
             box_px = self._pbox_to_px(r0, c0, r1, c1)
             size_px = np.array([box_px[2] - box_px[0], box_px[3] - box_px[1]], float)
@@ -153,7 +157,8 @@ class Tracker:
         pos = np.array([r0 + h // 2, c0 + w // 2], float)
         o = Track(oid=self._next_id, init_frame=frame_idx, t0=t0, weights=weights,
                   parts=object_prototypes(cells, cfg.n_parts), init_region=region, init_pos=pos,
-                  size_px=size_px, bank=[t0], pos=pos.copy(), box_px=box_px, from_box=box_xyxy is not None)
+                  size_px=size_px, bank=[t0], pos=pos.copy(), box_px=box_px, from_box=box_xyxy is not None,
+                  distinct=1.0 if box_xyxy is not None else distinct)
         o.motion = self._new_motion(pos)
         self._next_id += 1
         self.objects.append(o)

@@ -15,6 +15,8 @@ from .config import TrackerConfig
 from .tracker import Tracker
 from .viz import compose, render_similarity, render_tracking, single
 
+MIN_DISTINCT = 0.15   # click distinctness below this = object about one patch wide
+MAX_AUTO_SIDE = 1280
 CSV_HEADER = ["frame", "object", "lost", "match", "cx", "cy", "x0", "y0", "x1", "y1", "patches"]
 
 
@@ -102,16 +104,26 @@ def add_selection(bb: Backbone, tracker: Tracker, video: Video, sel: Selection, 
         tracker.add_object(feats, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, sel.frame, b)
 
     if size == "auto" and sel.points:
-        # clicks: the object size is known only after segmentation -> re-run at a larger input if needed
-        boxes = [tuple(o.box_px) for o in tracker.objects]
-        side = auto_long_side((video.h, video.w), boxes, bb.patch)
+        clicks = [o for o in tracker.objects if not o.from_box]
+        first_pass = {o.oid: o.distinct for o in tracker.objects}
+        boxes = [tuple(o.box_px) for o in tracker.objects if o.from_box]
+        small = any(o.distinct < MIN_DISTINCT for o in clicks)
+        side = MAX_AUTO_SIDE if small else auto_long_side((video.h, video.w), [tuple(o.box_px) for o in clicks]
+                                                          + boxes, bb.patch)
         if side > bb.long_side:
+            # re-segment the clicks at a higher input resolution (small objects get more patches)
             bb.long_side = side
             tracker.set_geometry(bb.grid(video.h, video.w), (video.h, video.w))
             tracker.clear()
             feats = bb(frame)
-            for b in boxes:
+            for x, y in sel.points:
+                tracker.add_object(feats, x, y, sel.frame)
+            for b in sel.boxes:
                 tracker.add_object(feats, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, sel.frame, b)
+        for o in tracker.objects:  # judge at the first (base) resolution, where one patch is largest
+            o.distinct = first_pass.get(o.oid, o.distinct)
+    tracker.warnings = [f"object #{o.oid} looks too small for a single click (it blends into its surroundings); "
+                        f"select it with a box instead" for o in tracker.objects if o.distinct < MIN_DISTINCT]
     return feats
 
 

@@ -131,6 +131,8 @@ class Interactive:
                     tr.remove_last()
                 elif ev == "click":
                     o = tr.add_object(feats, *data, self.idx)
+                    if o.distinct < 0.15:
+                        print(f"[warning] object #{o.oid} is about one patch wide: drag a box around it instead")
                     print(f"[select] object #{o.oid} (click) at {data[0]:.0f},{data[1]:.0f}: "
                           f"{int(o.init_region.sum())} patches, {len(o.distractors)} look-alikes noted")
                 else:
@@ -183,6 +185,8 @@ def main(argv=None):
 
     if headless:
         add_selection(bb, tracker, video, sel, size)
+        for w in getattr(tracker, "warnings", []):
+            print(f"[warning] {w}")
         start = sel.frame
     else:
         ui = Interactive(video, bb, tracker, args.start, args.display_width)
