@@ -32,19 +32,38 @@ def _rgb(bgr):
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
 
 
-def _draw_points(frame_bgr, points):
+def _split(items):
+    """Selection entries: [x, y] = click, [x0, y0, x1, y1] = box, [x, y, 0] = first corner of a box in progress."""
+    pts = tuple(tuple(i) for i in items if len(i) == 2)
+    boxes = tuple((min(i[0], i[2]), min(i[1], i[3]), max(i[0], i[2]), max(i[1], i[3])) for i in items if len(i) == 4)
+    return pts, boxes
+
+
+def _draw(frame_bgr, items):
     img = frame_bgr.copy()
-    for i, (x, y) in enumerate(points, 1):
-        c = color_for(i)
-        cv2.circle(img, (int(x), int(y)), 9, (0, 0, 0), -1, cv2.LINE_AA)
-        cv2.circle(img, (int(x), int(y)), 7, c, -1, cv2.LINE_AA)
-        cv2.putText(img, f"#{i}", (int(x) + 10, int(y) - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 4, cv2.LINE_AA)
-        cv2.putText(img, f"#{i}", (int(x) + 10, int(y) - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.8, c, 2, cv2.LINE_AA)
+    k = 0
+    for it in items:
+        if len(it) == 3:  # pending corner
+            x, y = int(it[0]), int(it[1])
+            cv2.drawMarker(img, (x, y), (255, 255, 255), cv2.MARKER_CROSS, 22, 2)
+            continue
+        k += 1
+        c = color_for(k)
+        if len(it) == 2:
+            x, y = int(it[0]), int(it[1])
+            cv2.circle(img, (x, y), 9, (0, 0, 0), -1, cv2.LINE_AA)
+            cv2.circle(img, (x, y), 7, c, -1, cv2.LINE_AA)
+        else:
+            x0, y0, x1, y1 = map(int, (min(it[0], it[2]), min(it[1], it[3]), max(it[0], it[2]), max(it[1], it[3])))
+            cv2.rectangle(img, (x0, y0), (x1, y1), c, 2)
+            x, y = x1, y0
+        cv2.putText(img, f"#{k}", (x + 10, y - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 4, cv2.LINE_AA)
+        cv2.putText(img, f"#{k}", (x + 10, y - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.8, c, 2, cv2.LINE_AA)
     return img
 
 
-def preview(video_path, frame_idx, points, model, size):
-    """Frame with the clicks, and DINO's view of each clicked object (segmented region + similarity)."""
+def preview(video_path, frame_idx, items, model, size):
+    """Frame with the selection, and DINO's view of each object (segmented region + similarity)."""
     if not video_path:
         return None, None
     v = Video(video_path)
@@ -52,14 +71,16 @@ def preview(video_path, frame_idx, points, model, size):
     v.release()
     if frame is None:
         return None, None
-    left = _draw_points(frame, points)
-    if not points:
+    left = _draw(frame, items)
+    pts, boxes = _split(items)
+    if not pts and not boxes:
         return _rgb(left), None
     vid = Video(video_path)
     bb = _backbone(model)
-    sel = Selection(int(frame_idx), tuple(points), ())
-    _, tracker = build(model, size if size == "auto" else int(size), TrackerConfig(), vid, None, backbone=bb)
-    feats = add_selection(bb, tracker, vid, sel, size if size == "auto" else int(size))
+    sz = size if size == "auto" else int(size)
+    sel = Selection(int(frame_idx), pts, boxes)
+    _, tracker = build(model, sz, TrackerConfig(), vid, sel, backbone=bb)
+    feats = add_selection(bb, tracker, vid, sel, sz)
     vid.release()
     results = tracker.step(feats, int(frame_idx), commit=False)
     right = render_similarity(frame, tracker.objects, results)
@@ -74,12 +95,16 @@ def build_ui():
     with gr.Blocks(title="OneClickTrack", theme=gr.themes.Soft()) as demo:
         gr.Markdown("# OneClickTrack\nClick any object in a video and follow it through every frame: no training, "
                     "no detector, no class list. **1** upload a video **2** choose the start frame "
-                    "**3** click the objects **4** press *Track*.")
+                    "**3** click the objects (use *Box* mode for small objects: click two opposite corners) "
+                    "**4** press *Track*.")
         points = gr.State([])
         with gr.Row():
             with gr.Column(scale=1):
                 video_in = gr.Video(label="Video", sources=["upload"])
                 frame_slider = gr.Slider(0, 1, value=0, step=1, label="Start frame")
+                mode = gr.Radio(["Click", "Box"], value="Click", label="Selection mode",
+                                info="Click = one click per object. Box = two clicks (opposite corners), "
+                                     "best for small objects such as distant people")
                 with gr.Accordion("Settings", open=False):
                     model = gr.Dropdown(list(MODELS), value=DEFAULT_MODEL, label="Backbone")
                     size = gr.Dropdown(["auto", "512", "640", "768", "1024"], value="auto",
@@ -115,8 +140,18 @@ def build_ui():
             img, sim = preview(path, idx, [], m, s)
             return img, None, []
 
-        def on_click(path, idx, pts, m, s, evt: gr.SelectData):
-            pts = list(pts) + [tuple(float(v) for v in evt.index)]
+        def on_click(path, idx, pts, m, s, md, evt: gr.SelectData):
+            x, y = (float(v) for v in evt.index)
+            pts = [list(p) for p in pts]
+            if md == "Box":
+                if pts and len(pts[-1]) == 3:  # second corner closes the box
+                    cx, cy, _ = pts.pop()
+                    if abs(x - cx) > 3 and abs(y - cy) > 3:
+                        pts.append([cx, cy, x, y])
+                else:
+                    pts.append([x, y, 0])
+            else:
+                pts = [p for p in pts if len(p) != 3] + [[x, y]]
             img, sim = preview(path, idx, pts, m, s)
             return img, sim, pts
 
@@ -128,11 +163,14 @@ def build_ui():
         def on_track(path, idx, pts, m, s, pr, pan, mx, progress=gr.Progress()):
             if not path or not pts:
                 raise gr.Error("Upload a video and click at least one object first.")
+            p2, bx = _split(pts)
+            if not p2 and not bx:
+                raise gr.Error("Select at least one object first.")
             vid = Video(path)
-            sel = Selection(int(idx), tuple(pts), ())
+            sel = Selection(int(idx), p2, bx)
             bb = _backbone(m)
             sz = s if s == "auto" else int(s)
-            _, tracker = build(m, sz, TrackerConfig.preset(pr), vid, None, backbone=bb)
+            _, tracker = build(m, sz, TrackerConfig.preset(pr), vid, sel, backbone=bb)
             add_selection(bb, tracker, vid, sel, sz)
             out_dir = Path(tempfile.mkdtemp(prefix="oneclicktrack_"))
             out = out_dir / f"{Path(path).stem}_oneclick"
@@ -150,7 +188,7 @@ def build_ui():
         common = [video_in, frame_slider, points, model, size]
         video_in.change(on_upload, video_in, [frame_slider, frame_img, sim_img, points])
         frame_slider.release(on_frame, common, [frame_img, sim_img, points])
-        frame_img.select(on_click, common, [frame_img, sim_img, points])
+        frame_img.select(on_click, common + [mode], [frame_img, sim_img, points])
         undo.click(on_undo, common, [frame_img, sim_img, points])
         clear.click(on_frame, common, [frame_img, sim_img, points])
         track_btn.click(on_track, common + [preset, panel, max_frames], [video_out, traj_img, files, summary])

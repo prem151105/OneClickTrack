@@ -102,7 +102,8 @@ and `<video>_oneclick_trajectories.png`.
 python app.py        # open http://127.0.0.1:7860   (add --share for a public link, e.g. on Colab/Kaggle)
 ```
 
-The steps: upload a video, choose the start frame, then **click the objects**. Each click immediately shows the segmented
+The steps: upload a video, choose the start frame, then **click the objects**. For small objects, such as distant
+people, switch to **Box** mode and click two opposite corners; a box also raises the input resolution automatically. Each click immediately shows the segmented
 region and what the model "sees". Press **Track** to get the result video, the trajectories and the CSV/JSON downloads.
 
 ## How it works
