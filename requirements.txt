@@ -1,0 +1,10 @@
+# Install PyTorch first for your machine (CPU or CUDA), see README.
+timm>=1.0.20
+opencv-python>=4.8
+numpy
+pillow
+gradio>=4.40        # web app
+imageio-ffmpeg      # browser-playable (H.264) output videos
+matplotlib          # benchmark plots
+pytest              # tests
+# opencv-contrib-python>=4.8   # only for the CSRT/KCF baselines in the benchmark (replaces opencv-python)

@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+outputs/
+samples/
+results/quick*/
+*.mp4
+*.avi
+*.mov
+!assets/**/*.mp4
+.ipynb_checkpoints/
+.DS_Store

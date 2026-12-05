@@ -1,0 +1,15 @@
+{
+  "id": "YOUR_KAGGLE_USERNAME/oneclicktrack-otb-benchmark",
+  "title": "OneClickTrack OTB benchmark",
+  "code_file": "run_otb.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "zly1402875051/otb2015"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}
