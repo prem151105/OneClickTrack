@@ -36,6 +36,7 @@ def test_otb_loader(tmp_path):
     for i in range(1, 8):
         (d / f"{i:04d}.jpg").write_bytes(b"")
     (tmp_path / "Car" / "groundtruth_rect.txt").write_text("\n".join("1,2,3,4" for _ in range(5)))
+    (tmp_path / "Car" / "groundtruth_rect.1.txt").write_text("")  # empty placeholder must be skipped
     (seq,) = load_otb(tmp_path, verbose=False)
     assert seq.name == "Car" and len(seq.frames) == 5 and seq.frames[0].endswith("0003.jpg")
     p = tmp_path / "tabs.txt"

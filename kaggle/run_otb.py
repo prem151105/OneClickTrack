@@ -37,16 +37,23 @@ root = os.path.dirname(os.path.dirname(glob.glob("/kaggle/input/**/Basketball/gr
 print("OTB root:", root, flush=True)
 sh("nvidia-smi --query-gpu=name,memory.total --format=csv", check=False)
 
+# optional: results of an interrupted run attached as input (.../<method>/<seq>.txt + .json) are reused
+prior = glob.glob("/kaggle/input/**/full/Basketball.txt", recursive=True)
+if prior:
+    shutil.copytree(os.path.dirname(os.path.dirname(prior[0])), "results/otb", dirs_exist_ok=True)
+print("reused results:", len(glob.glob("results/otb/*/*.txt")), flush=True)
+
 PY = sys.executable
 OURS = "full base no-kalman no-distractor no-border no-memory no-prior cluster-box"
 
 # 0) quick end-to-end pass on 2 sequences: fail fast if anything is broken
-sh(f"{PY} -m oneclicktrack.eval.run_benchmark --root {root} --out results/quick --methods full base csrt "
-   f"--seqs Girl2 Jogging-1")
-sh(f"{PY} -m oneclicktrack.eval.report --root {root} --results results/quick --out results/quick_report")
+if not prior:
+    sh(f"{PY} -m oneclicktrack.eval.run_benchmark --root {root} --out results/quick --methods full base csrt "
+       f"--seqs Girl2 Jogging-1")
+    sh(f"{PY} -m oneclicktrack.eval.report --root {root} --results results/quick --out results/quick_report")
 
 # 1) all variants (features shared) + OpenCV baselines on all 100 sequences
-sh(f"{PY} -m oneclicktrack.eval.run_benchmark --root {root} --out results/otb --methods {OURS} csrt kcf")
+sh(f"{PY} -m oneclicktrack.eval.run_benchmark --root {root} --out results/otb --methods {OURS} csrt kcf --skip-existing")
 # 2) adaptive-resolution ablation: the full tracker at a fixed input size
 sh(f"{PY} -m oneclicktrack.eval.run_benchmark --root {root} --out results/otb_fixed --methods full --fixed-size")
 if os.path.isdir("results/otb_fixed/full"):

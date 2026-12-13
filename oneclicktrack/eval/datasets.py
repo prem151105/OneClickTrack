@@ -36,7 +36,9 @@ def load_otb(root: str | Path, names: list[str] | None = None, verbose: bool = T
     """OTB-2013/2015 layout: <root>/<Seq>/img/0001.jpg and groundtruth_rect[.k].txt (searched recursively)."""
     root = Path(root)
     seqs = []
-    for gt_path in sorted(root.rglob("groundtruth_rect*.txt")):
+    # <root>/<Seq>/groundtruth_rect*.txt first: a recursive search walks every image folder and is slow
+    gt_paths = sorted(root.glob("*/groundtruth_rect*.txt")) or sorted(root.rglob("groundtruth_rect*.txt"))
+    for gt_path in gt_paths:
         seq_dir = gt_path.parent
         img_dir = seq_dir / "img"
         if not img_dir.is_dir():
@@ -47,6 +49,10 @@ def load_otb(root: str | Path, names: list[str] | None = None, verbose: bool = T
             continue
         frames = sorted(p for p in img_dir.iterdir() if p.suffix.lower() in IMG_EXT)
         gt = read_boxes(gt_path)
+        if not len(gt) or not frames:  # e.g. Human4/groundtruth_rect.1.txt is an empty placeholder
+            if verbose:
+                print(f"[otb] {name}: skipped (no annotations or no frames)")
+            continue
         if len(frames) != len(gt):
             if seq_dir.name.lower() in _OTB_TAKE_FIRST:
                 frames = frames[:len(gt)]
