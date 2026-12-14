@@ -4,7 +4,7 @@ from __future__ import annotations
 import csv
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import cv2
@@ -13,11 +13,11 @@ import numpy as np
 from .backbone import Backbone, auto_long_side
 from .config import TrackerConfig
 from .tracker import Tracker
-from .viz import compose, render_similarity, render_tracking, single
+from .viz import compose, render_response, render_similarity, render_tracking, render_zoom, single
 
 MIN_DISTINCT = 0.15   # click distinctness below this = object about one patch wide
 MAX_AUTO_SIDE = 1280
-CSV_HEADER = ["frame", "object", "lost", "match", "cx", "cy", "x0", "y0", "x1", "y1", "patches"]
+CSV_HEADER = ["frame", "object", "lost", "match", "cx", "cy", "x0", "y0", "x1", "y1"]
 
 
 class Video:
@@ -127,11 +127,75 @@ def add_selection(bb: Backbone, tracker: Tracker, video: Video, sel: Selection, 
     return feats
 
 
+def run_zoom(video: Video, bb: Backbone, boxes: list, start: int, end: int = -1, out_path: Path | None = None,
+             panel: str = "patch", traj_len: int = 0, progress=None, on_frame=None, stop=None, cfg=None) -> dict:
+    """Track `boxes` (x0, y0, x1, y1 on frame `start`) with one ZoomTracker per object. Same outputs as `run`."""
+    from .zoom import ZoomConfig, ZoomTracker
+
+    if not boxes:
+        raise ValueError("no object selected")
+    cfg = cfg or ZoomConfig()
+    trackers = [ZoomTracker(bb, cfg) for _ in boxes]
+    trajs = [[] for _ in boxes]
+
+    def step(frame, idx):
+        items, rows = [], []
+        for i, (t, b) in enumerate(zip(trackers, boxes)):
+            if idx == start:
+                t.init(frame, (b[0], b[1], b[2] - b[0], b[3] - b[1]))
+                (x, y, w, h), conf, lost = t.box(), 1.0, False
+            else:
+                (x, y, w, h), conf, lost = t.update(frame)
+            c = (x + w / 2, y + h / 2)
+            trajs[i].append((idx, None, None) if lost else (idx, *c))
+            resp = t.last_crop_response
+            items.append({"oid": i + 1, "box": (x, y, x + w, y + h), "center": c, "lost": lost, "conf": conf,
+                          "trajectory": trajs[i], "view": t.view,
+                          "response": None if resp is None or panel == "none" else (resp / t.ref).cpu().numpy()})
+            rows.append([idx, i + 1, int(lost), round(conf, 4),
+                         *(("",) * 6 if lost else tuple(round(float(v), 1) for v in (*c, x, y, x + w, y + h)))])
+        return items, rows
+
+    def draw(frame, items, title):
+        left = render_zoom(frame, items, traj_len)
+        if panel == "none":
+            return single(left, title)
+        return compose(left, render_response(frame, items), title, f"{bb.name} classifier response")
+
+    s = _loop(video, start, end, out_path, step, draw, progress, on_frame, stop)
+    s["summary"].update(engine="zoom", model=bb.name, crop=cfg.crop)
+    return _finish(s, out_path, [{"id": i + 1} for i in range(len(boxes))], asdict(cfg))
+
+
 def run(video: Video, bb: Backbone, tracker: Tracker, start: int, end: int = -1, out_path: Path | None = None,
         panel: str = "patch", traj_len: int = 0, progress=None, on_frame=None, stop=None) -> dict:
-    """Track from `start` to `end`. Writes the video/CSV/JSON if out_path is given. Returns a summary."""
-    end = video.n - 1 if end < 0 else min(end, video.n - 1)
+    """Track with the region-matching engine (the first version of the project, kept for comparison)."""
     tracker.prepare_start(start)
+
+    def step(frame, idx):
+        results = tracker.step(bb(frame), idx)
+        rows = [[idx, o.oid, int(r.lost), round(r.match, 4),
+                 *(("", "") if r.lost else (round(r.center[0], 1), round(r.center[1], 1))),
+                 *(("",) * 4 if r.lost else tuple(round(float(b), 1) for b in r.box))]
+                for o, r in zip(tracker.objects, results)]
+        return results, rows
+
+    def draw(frame, results, title):
+        left = render_tracking(frame, tracker.objects, results, traj_len)
+        if panel == "none":
+            return single(left, title)
+        name = "patch similarity" if panel == "patch" else "region-match confidence"
+        return compose(left, render_similarity(frame, tracker.objects, results, 0, False, panel), title, f"{bb.name} {name}")
+
+    s = _loop(video, start, end, out_path, step, draw, progress, on_frame, stop)
+    s["summary"].update(engine="region", model=bb.name, input_long_side=bb.long_side, grid=list(tracker.grid))
+    return _finish(s, out_path, [{"id": o.oid, "keyframes": len(o.bank) - 1, "distractors": len(o.distractors)}
+                                 for o in tracker.objects], tracker.cfg.to_dict())
+
+
+def _loop(video, start, end, out_path, step, draw, progress, on_frame, stop) -> dict:
+    """Read frames, call step(frame, idx) -> (state, csv rows) and draw(frame, state, title), write the video."""
+    end = video.n - 1 if end < 0 else min(end, video.n - 1)
     writer, video_path, rows = None, None, []
     video.cap.set(cv2.CAP_PROP_POS_FRAMES, start)
     t0, n, idx = time.time(), 0, start
@@ -139,23 +203,12 @@ def run(video: Video, bb: Backbone, tracker: Tracker, start: int, end: int = -1,
         ok, frame = video.cap.read()
         if not ok:
             break
-        feats = bb(frame)
-        results = tracker.step(feats, idx)
-        for o, r in zip(tracker.objects, results):
-            rows.append([idx, o.oid, int(r.lost), round(r.match, 4),
-                         *(("", "") if r.lost else (round(r.center[0], 1), round(r.center[1], 1))),
-                         *(("",) * 4 if r.lost else tuple(round(float(b), 1) for b in r.box)), int(r.cluster.sum())])
+        state, new = step(frame, idx)
+        rows += new
         n += 1
         fps = n / max(time.time() - t0, 1e-6)
         if out_path is not None or on_frame is not None:
-            left = render_tracking(frame, tracker.objects, results, traj_len)
-            title = f"OneClickTrack | frame {idx} | {fps:.1f} fps"
-            if panel == "none":
-                canvas = single(left, title)
-            else:
-                right = render_similarity(frame, tracker.objects, results, 0, False, panel)
-                name = "patch similarity" if panel == "patch" else "region-match confidence"
-                canvas = compose(left, right, title, f"{bb.name} {name}")
+            canvas = draw(frame, state, f"OneClickTrack | frame {idx} | {fps:.1f} fps")
             if out_path is not None:
                 if writer is None:
                     writer, video_path = open_writer(Path(out_path), video.fps, (canvas.shape[1], canvas.shape[0]))
@@ -170,25 +223,28 @@ def run(video: Video, bb: Backbone, tracker: Tracker, start: int, end: int = -1,
     if writer is not None:
         writer.release()
         finalize_video(video_path)
-
     elapsed = time.time() - t0
-    summary = {"video": str(video.path), "frames": n, "start": start, "seconds": round(elapsed, 2),
-               "fps": round(n / max(elapsed, 1e-6), 2), "model": bb.name, "input_long_side": bb.long_side,
-               "grid": list(tracker.grid), "objects": []}
-    for o in tracker.objects:
-        mine = [r for r in rows if r[1] == o.oid]
+    return {"rows": rows, "video_path": video_path,
+            "summary": {"video": str(video.path), "frames": n, "start": start, "seconds": round(elapsed, 2),
+                        "fps": round(n / max(elapsed, 1e-6), 2)}}
+
+
+def _finish(s, out_path, objects, config) -> dict:
+    summary, rows = s["summary"], s["rows"]
+    summary["objects"] = []
+    for o in objects:
+        mine = [r for r in rows if r[1] == o["id"]]
         lost = sum(r[2] for r in mine)
-        summary["objects"].append({"id": o.oid, "frames": len(mine), "tracked": len(mine) - lost, "lost": lost,
-                                   "keyframes": len(o.bank) - 1, "distractors": len(o.distractors)})
+        summary["objects"].append({**o, "frames": len(mine), "tracked": len(mine) - lost, "lost": lost})
     if out_path is not None:
         base = Path(out_path)
         with open(base.with_suffix(".csv"), "w", newline="") as fh:
             w = csv.writer(fh)
             w.writerow(CSV_HEADER)
             w.writerows(rows)
-        summary["output_video"] = str(video_path)
+        summary["output_video"] = str(s["video_path"])
         summary["output_csv"] = str(base.with_suffix(".csv"))
-        summary["config"] = tracker.cfg.to_dict()
+        summary["config"] = config
         base.with_suffix(".json").write_text(json.dumps(summary, indent=2))
     summary["rows"] = rows
     return summary

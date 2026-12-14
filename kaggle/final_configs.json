@@ -1,0 +1,1 @@
+{"final": {}, "final_ViT-B": {"model": "dinov3-b"}, "abl_last_layer_only": {"layers": [11]}, "abl_kernel1": {"kernel": 1}, "abl_no_online_update": {"lr": 0.0, "template_lr": 0.0}, "abl_no_anchor": {"anchor": 0.0}, "abl_no_augment": {"augment": false}, "abl_fixed_box": {"box_mode": "fixed"}, "abl_no_window": {"window": 0.0}, "abl_no_global": {"global_after": 1000000000}}

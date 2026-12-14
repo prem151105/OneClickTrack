@@ -14,8 +14,8 @@ import gradio as gr
 import numpy as np
 
 from .backbone import DEFAULT_MODEL, MODELS, Backbone
-from .config import PRESETS, TrackerConfig
-from .pipeline import Selection, Video, add_selection, build, plot_trajectories, run
+from .config import TrackerConfig
+from .pipeline import Selection, Video, add_selection, build, plot_trajectories, run, run_zoom
 from .viz import color_for, render_similarity
 
 _BACKBONES: dict = {}
@@ -111,7 +111,8 @@ def build_ui():
                     model = gr.Dropdown(list(MODELS), value=DEFAULT_MODEL, label="Backbone")
                     size = gr.Dropdown(["auto", "512", "640", "768", "1024"], value="auto",
                                        label="Input size (long side, px)")
-                    preset = gr.Dropdown(list(PRESETS), value="full", label="Tracker variant")
+                    preset = gr.Dropdown([("Zoom tracker (current)", "zoom"), ("Region matcher (first version)", "region")],
+                                         value="zoom", label="Tracker")
                     panel = gr.Radio(["patch", "match", "none"], value="patch", label="Right panel in the output")
                     max_frames = gr.Slider(10, 3000, value=300, step=10, label="Max frames to process")
                 with gr.Row():
@@ -172,13 +173,19 @@ def build_ui():
             sel = Selection(int(idx), p2, bx)
             bb = _backbone(m)
             sz = s if s == "auto" else int(s)
-            _, tracker = build(m, sz, TrackerConfig.preset(pr), vid, sel, backbone=bb)
+            _, tracker = build(m, sz, TrackerConfig(), vid, sel, backbone=bb)
             add_selection(bb, tracker, vid, sel, sz)
             out_dir = Path(tempfile.mkdtemp(prefix="oneclicktrack_"))
             out = out_dir / f"{Path(path).stem}_oneclick"
             end = min(vid.n - 1, int(idx) + int(mx) - 1)
-            res = run(vid, bb, tracker, int(idx), end, out, pan,
-                      progress=lambda f, i, fps: progress(f, desc=f"frame {i} | {fps:.1f} fps"))
+
+            def on_progress(f, i, fps):
+                progress(f, desc=f"frame {i} | {fps:.1f} fps")
+
+            if pr == "zoom":
+                res = run_zoom(vid, bb, [tuple(o.box_px) for o in tracker.objects], int(idx), end, out, pan, progress=on_progress)
+            else:
+                res = run(vid, bb, tracker, int(idx), end, out, pan, progress=on_progress)
             first = vid.read_at(int(idx))
             vid.release()
             traj = plot_trajectories(res["rows"], first, out.with_name(out.name + "_trajectories.png"))

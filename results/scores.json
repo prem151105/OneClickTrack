@@ -1,0 +1,173 @@
+{
+ "otb_test_47": {
+  "final": {
+   "AUC": 59.1,
+   "Precision@20px": 87.5,
+   "NormPrecision@0.2": 77.5
+  },
+  "abl_no_global": {
+   "AUC": 59.0,
+   "Precision@20px": 87.3,
+   "NormPrecision@0.2": 77.5
+  },
+  "abl_no_window": {
+   "AUC": 59.0,
+   "Precision@20px": 88.3,
+   "NormPrecision@0.2": 77.8
+  },
+  "abl_no_online_update": {
+   "AUC": 58.8,
+   "Precision@20px": 83.1,
+   "NormPrecision@0.2": 77.3
+  },
+  "final_ViT-B": {
+   "AUC": 58.5,
+   "Precision@20px": 87.5,
+   "NormPrecision@0.2": 75.4
+  },
+  "abl_no_anchor": {
+   "AUC": 57.8,
+   "Precision@20px": 85.8,
+   "NormPrecision@0.2": 74.6
+  },
+  "abl_fixed_box": {
+   "AUC": 57.5,
+   "Precision@20px": 87.8,
+   "NormPrecision@0.2": 75.5
+  },
+  "abl_no_augment": {
+   "AUC": 57.0,
+   "Precision@20px": 85.4,
+   "NormPrecision@0.2": 72.2
+  },
+  "abl_last_layer_only": {
+   "AUC": 55.9,
+   "Precision@20px": 84.7,
+   "NormPrecision@0.2": 72.2
+  },
+  "abl_kernel1": {
+   "AUC": 55.3,
+   "Precision@20px": 90.0,
+   "NormPrecision@0.2": 72.6
+  },
+  "sam2.1-b+": {
+   "AUC": 71.8,
+   "Precision@20px": 93.8,
+   "NormPrecision@0.2": 86.4
+  },
+  "csrt": {
+   "AUC": 47.9,
+   "Precision@20px": 70.3,
+   "NormPrecision@0.2": 61.4
+  },
+  "mil": {
+   "AUC": 32.7,
+   "Precision@20px": 46.0,
+   "NormPrecision@0.2": 33.4
+  },
+  "kcf": {
+   "AUC": 24.2,
+   "Precision@20px": 29.5,
+   "NormPrecision@0.2": 22.1
+  }
+ },
+ "otb_dev_54": {
+  "final_ViT-B": {
+   "AUC": 64.3,
+   "Precision@20px": 93.1,
+   "NormPrecision@0.2": 83.1
+  },
+  "final": {
+   "AUC": 63.6,
+   "Precision@20px": 91.8,
+   "NormPrecision@0.2": 82.4
+  },
+  "abl_no_global": {
+   "AUC": 63.6,
+   "Precision@20px": 91.8,
+   "NormPrecision@0.2": 82.4
+  },
+  "abl_fixed_box": {
+   "AUC": 63.2,
+   "Precision@20px": 92.8,
+   "NormPrecision@0.2": 82.1
+  },
+  "abl_no_anchor": {
+   "AUC": 63.0,
+   "Precision@20px": 90.2,
+   "NormPrecision@0.2": 82.0
+  },
+  "abl_no_augment": {
+   "AUC": 62.5,
+   "Precision@20px": 90.7,
+   "NormPrecision@0.2": 81.8
+  },
+  "abl_no_window": {
+   "AUC": 62.0,
+   "Precision@20px": 89.7,
+   "NormPrecision@0.2": 80.2
+  },
+  "abl_no_online_update": {
+   "AUC": 60.6,
+   "Precision@20px": 83.7,
+   "NormPrecision@0.2": 77.2
+  },
+  "abl_kernel1": {
+   "AUC": 59.2,
+   "Precision@20px": 87.7,
+   "NormPrecision@0.2": 75.6
+  },
+  "abl_last_layer_only": {
+   "AUC": 58.5,
+   "Precision@20px": 85.4,
+   "NormPrecision@0.2": 75.6
+  },
+  "sam2.1-b+": {
+   "AUC": 69.4,
+   "Precision@20px": 89.5,
+   "NormPrecision@0.2": 81.8
+  },
+  "csrt": {
+   "AUC": 57.3,
+   "Precision@20px": 82.0,
+   "NormPrecision@0.2": 74.6
+  },
+  "region_engine_full": {
+   "AUC": 34.6,
+   "Precision@20px": 57.1,
+   "NormPrecision@0.2": 39.8
+  },
+  "region_engine_base": {
+   "AUC": 38.2,
+   "Precision@20px": 59.5,
+   "NormPrecision@0.2": 45.4
+  }
+ },
+ "uav123_123": {
+  "final": {
+   "AUC": 48.8,
+   "Precision@20px": 74.4,
+   "NormPrecision@0.2": 65.5
+  },
+  "abl_last_layer_only": {
+   "AUC": 48.4,
+   "Precision@20px": 73.7,
+   "NormPrecision@0.2": 64.7
+  },
+  "kcf": {
+   "AUC": 21.3,
+   "Precision@20px": 29.9,
+   "NormPrecision@0.2": 26.2
+  },
+  "csrt": {
+   "AUC": 41.3,
+   "Precision@20px": 62.4,
+   "NormPrecision@0.2": 52.1
+  },
+  "mil": {
+   "AUC": 31.7,
+   "Precision@20px": 49.8,
+   "NormPrecision@0.2": 33.6
+  }
+ }
+}

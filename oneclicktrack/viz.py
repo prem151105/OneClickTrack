@@ -130,6 +130,44 @@ def render_similarity(frame, objects, results, view=0, grid_lines=False, mode="p
     return out
 
 
+def render_zoom(frame, items, traj_len=0) -> np.ndarray:
+    """Tracking view of the zoom engine. items: dicts with oid, box (x0, y0, x1, y1), center, lost, conf, trajectory."""
+    out = frame.copy()
+    for it in items:
+        _trajectory(out, it["trajectory"], color_for(it["oid"]), traj_len)
+    for it in items:
+        col = color_for(it["oid"])
+        if it["lost"]:
+            _dashed_circle(out, it["center"], 14, (160, 160, 160))
+            label(out, f"#{it['oid']} lost ({it['conf']:.2f})", (it["center"][0] + 16, it["center"][1]), (128, 128, 128), 0.45)
+            continue
+        _box(out, it["box"], col)
+        _dot(out, it["center"], col, 4)
+        label(out, f"#{it['oid']}  {it['conf']:.2f}", (it["box"][0], it["box"][1] - 4), col, 0.45)
+    return out
+
+
+def render_response(frame, items) -> np.ndarray:
+    """Classifier response of each object inside its searched square, over a darkened frame."""
+    h, w = frame.shape[:2]
+    out = cv2.cvtColor(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR).astype(np.float32) * 0.35
+    for it in items:
+        cx, cy, side = it["view"]
+        if it["response"] is not None:
+            r = np.clip(it["response"], 0, 1)
+            s = side / r.shape[0]
+            m = np.array([[s, 0, cx - side / 2], [0, s, cy - side / 2]], float)
+            a = cv2.warpAffine(r.astype(np.float32), m, (w, h))[..., None]
+            out = out * (1 - a) + np.array(color_for(it["oid"]), np.float32) * a
+    out = np.clip(out, 0, 255).astype(np.uint8)
+    for it in items:
+        cx, cy, side = it["view"]
+        cv2.rectangle(out, (int(cx - side / 2), int(cy - side / 2)), (int(cx + side / 2), int(cy + side / 2)), (90, 90, 90), 1)
+        if not it["lost"]:
+            _box(out, it["box"], color_for(it["oid"]), 1)
+    return out
+
+
 def compose(left, right, left_title, right_title) -> np.ndarray:
     h, w = left.shape[:2]
     canvas = np.full((h + HEADER, 2 * w + 4, 3), 25, np.uint8)

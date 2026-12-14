@@ -214,7 +214,7 @@ class ZoomTracker:
         if self.refiner is not None:
             self.refiner.init(frame, (x, y, w, h))
         self.lost, self.t, self.conf = 0, 0, 1.0
-        self.last_crop_response = None
+        self.last_crop_response, self.view = None, (self.cx, self.cy, side)
 
     def _side(self):
         return max(16.0, self.cfg.context * np.sqrt(self.w_px * self.h_px))
@@ -260,6 +260,7 @@ class ZoomTracker:
             if raw / self.ref >= cfg.update_conf:
                 self.cx, self.cy, side = gx, gy, self._side()
 
+        self.view = (self.cx, self.cy, side)  # searched square, for display
         steps = (1 / 1.04, 1.0, 1.04) if cfg.box_mode == "scales" and not self.lost else (1.0,)
         z = self._project(self._features([self._crop(frame, self.cx, self.cy, side * s) for s in steps]))
         resp = self._respond(z)

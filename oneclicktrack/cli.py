@@ -26,7 +26,7 @@ import numpy as np
 
 from .backbone import DEFAULT_MODEL, MODELS
 from .config import PRESETS, TrackerConfig
-from .pipeline import Selection, Video, add_selection, build, plot_trajectories, run
+from .pipeline import Selection, Video, add_selection, build, plot_trajectories, run, run_zoom
 from .viz import HEADER, color_for, compose, label, render_similarity, render_tracking
 
 WIN = "OneClickTrack"
@@ -40,7 +40,9 @@ def parse_args(argv=None):
     p.add_argument("--size", default="auto",
                    help="network input long side (multiple of the patch size) or 'auto' (default): raised "
                         "automatically when the selected objects are small")
-    p.add_argument("--preset", default="full", choices=PRESETS, help="tracker variant (see the ablation study)")
+    p.add_argument("--engine", default="zoom", choices=["zoom", "region"],
+                   help="zoom = current tracker (default); region = first version, kept for comparison")
+    p.add_argument("--preset", default="full", choices=PRESETS, help="variant of the region engine")
     p.add_argument("--out", default=None, help="output path without extension (default outputs/<video>_oneclick)")
     p.add_argument("--start", type=int, default=0, help="start frame")
     p.add_argument("--end", type=int, default=-1, help="last frame (-1 = end of the video)")
@@ -181,7 +183,7 @@ def main(argv=None):
     bb, tracker = build(args.model, size, cfg, video, sel if headless else None,
                         "cpu" if args.cpu else None, not args.fp32)
     print(f"[oneclicktrack] {video.w}x{video.h} @ {video.fps:.1f} fps, {video.n} frames | {bb.name} on "
-          f"{bb.device} | preset '{args.preset}'")
+          f"{bb.device} | engine '{args.engine}'")
 
     if headless:
         add_selection(bb, tracker, video, sel, size)
@@ -218,14 +220,21 @@ def main(argv=None):
         if args.no_display and idx % 50 == 0:
             print(f"[track] frame {idx}  {frac * 100:5.1f}%  {fps:.1f} fps")
 
-    summary = run(video, bb, tracker, start, args.end, out, args.panel, args.traj_len, progress, on_frame)
+    if args.engine == "zoom":
+        boxes = [tuple(o.box_px) for o in tracker.objects if o.init_frame == start]
+        if len(boxes) < len(tracker.objects):
+            print("[warning] objects selected on a frame other than the start frame are ignored by the zoom engine")
+        if not boxes:
+            raise SystemExit("no object was selected on the start frame")
+        summary = run_zoom(video, bb, boxes, start, args.end, out, args.panel, args.traj_len, progress, on_frame)
+    else:
+        summary = run(video, bb, tracker, start, args.end, out, args.panel, args.traj_len, progress, on_frame)
     first = video.read_at(start)
     if first is not None:
         plot_trajectories(summary["rows"], first, out.with_name(out.name + "_trajectories.png"))
     print(f"[oneclicktrack] {summary['frames']} frames in {summary['seconds']}s ({summary['fps']} fps)")
     for o in summary["objects"]:
-        print(f"   object #{o['id']}: tracked {o['tracked']}/{o['frames']} frames, {o['keyframes']} keyframes, "
-              f"{o['distractors']} distractors remembered")
+        print(f"   object #{o['id']}: tracked {o['tracked']}/{o['frames']} frames")
     print(f"   -> {summary['output_video']}\n   -> {summary['output_csv']}")
     if not args.no_display:
         cv2.destroyAllWindows()
