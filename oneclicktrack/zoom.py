@@ -39,7 +39,14 @@ class ZoomConfig:
     window: float = 0.3            # cosine-window influence
     augment: bool = True
     # box
-    box_mode: str = "align"        # "align" | "scales" | "fixed"
+    box_mode: str = "align"        # "align" | "regress" | "align+regress" | "scales" | "fixed"
+    canon: int = 10                # canonical grid of the alignment
+    canon_ctx: float = 1.3
+    reg_ridge: float = 0.1         # "regress": closed-form box regression learned from jittered first-frame boxes
+    reg_jitter: float = 0.3
+    reg_center: float = 0.0        # fraction of the regressed centre shift that is applied
+    refine: str = ""               # "" | "sam" (optional promptable segmenter, see refine.py)
+    refine_lr: float = 0.5
     size_lr: float = 0.3
     size_step: float = 0.05        # candidate step for width / height
     size_penalty: float = 0.1
@@ -53,9 +60,10 @@ class ZoomConfig:
 
 
 class ZoomTracker:
-    def __init__(self, backbone, cfg: ZoomConfig | None = None):
+    def __init__(self, backbone, cfg: ZoomConfig | None = None, refiner=None):
         self.bb, self.cfg = backbone, cfg or ZoomConfig()
         self.device = backbone.device
+        self.refiner = refiner if self.cfg.refine else None
         p = backbone.patch
         self.g = self.cfg.crop // p
         self.R = self.g * p
@@ -121,8 +129,9 @@ class ZoomTracker:
         return F.interpolate(r, scale_factor=8, mode="bicubic", align_corners=False)[:, 0]
 
     # ================================================================== box alignment
-    def _canon(self, z, dx, dy, w, h, side, n=10, ctx=1.3):
+    def _canon(self, z, dx, dy, w, h, side):
         """Features sampled on an n x n grid spanning ctx * box, for candidate boxes (tensors of length m)."""
+        n, ctx = self.cfg.canon, self.cfg.canon_ctx
         u = ((torch.arange(n, device=self.device) + 0.5) / n - 0.5) * ctx
         gx = (dx[:, None, None] + u[None, None, :] * w[:, None, None]).expand(-1, n, n) * 2 / side
         gy = (dy[:, None, None] + u[None, :, None] * h[:, None, None]).expand(-1, n, n) * 2 / side
@@ -142,6 +151,29 @@ class ZoomTracker:
         score = score - cfg.size_penalty * (ew.abs() + eh.abs()) / cfg.size_step * 0.1
         i = int(score.argmax())
         return float(torch.exp(ew[i])), float(torch.exp(eh[i]))
+
+    def _learn_regression(self, z, views, side, per_view=96):
+        """Ridge regression: canonical features of a jittered box -> correction back to the true box."""
+        cfg, g = self.cfg, torch.Generator(device=self.device).manual_seed(0)
+        Fs, Ts = [], []
+        for zi, (a, b, s) in zip(z, views):
+            u = torch.rand(4, per_view, device=self.device, generator=g) * 2 - 1
+            w, h = self.w_px * torch.exp(u[2] * cfg.reg_jitter), self.h_px * torch.exp(u[3] * cfg.reg_jitter)
+            ex, ey = u[0] * 0.15 * self.w_px, u[1] * 0.15 * self.h_px
+            c = self._canon(zi[None], ex - a, ey - b, w, h, side * s)
+            Fs.append(F.normalize(c, dim=1).flatten(1))
+            Ts.append(torch.stack([-ex / w, -ey / h, torch.log(self.w_px / w), torch.log(self.h_px / h)], 1))
+        X, T = torch.cat(Fs), torch.cat(Ts)
+        self.reg_mu = X.mean(0)
+        X = X - self.reg_mu
+        K = X @ X.T
+        K = K + cfg.reg_ridge * K.diagonal().mean() * torch.eye(len(K), device=self.device)
+        self.reg_w = X.T @ torch.linalg.solve(K, T)
+
+    def _regress(self, z, dx, dy, side):
+        t = lambda v: torch.tensor([float(v)], device=self.device)  # noqa: E731
+        c = F.normalize(self._canon(z, t(dx), t(dy), t(self.w_px), t(self.h_px), side), dim=1).flatten(1)
+        return ((c - self.reg_mu) @ self.reg_w)[0].clamp(-0.3, 0.3).tolist()
 
     def _template(self, z, dx, dy, side):
         t = lambda v: torch.tensor([float(v)], device=self.device)  # noqa: E731
@@ -177,6 +209,10 @@ class ZoomTracker:
         self.ref = max(1e-3, float(self._respond(z[:1]).max()))
         self.T0 = self._template(z[:1], 0, 0, side)
         self.T = self.T0.clone()
+        if "regress" in cfg.box_mode:
+            self._learn_regression(z, shifts, side)
+        if self.refiner is not None:
+            self.refiner.init(frame, (x, y, w, h))
         self.lost, self.t, self.conf = 0, 0, 1.0
         self.last_crop_response = None
 
@@ -242,11 +278,27 @@ class ZoomTracker:
         zi = z[i:i + 1]
 
         fw = fh = steps[i]
-        if cfg.box_mode == "align" and self.conf >= cfg.update_conf:
-            fw, fh = self._fit_size(zi, dx, dy, s_side)
+        if self.conf >= cfg.update_conf:
+            if cfg.box_mode.startswith("align"):
+                fw, fh = self._fit_size(zi, dx, dy, s_side)
+            if "regress" in cfg.box_mode:
+                tx, ty, tw, th = self._regress(zi, dx, dy, s_side)
+                mix = 0.5 if cfg.box_mode.startswith("align") else 1.0
+                fw, fh = 1 + (1 - mix) * (fw - 1) + mix * (np.exp(tw) - 1), 1 + (1 - mix) * (fh - 1) + mix * (np.exp(th) - 1)
+                mx, my = cfg.reg_center * tx * self.w_px, cfg.reg_center * ty * self.h_px
+                self.cx, self.cy, dx, dy = self.cx + mx, self.cy + my, dx + mx, dy + my
         lim = cfg.max_change
         self.w_px = float(np.clip(self.w_px * (1 + cfg.size_lr * (fw - 1)), max(3, self.w0 / lim), self.w0 * lim))
         self.h_px = float(np.clip(self.h_px * (1 + cfg.size_lr * (fh - 1)), max(3, self.h0 / lim), self.h0 * lim))
+
+        out = self.box()
+        if self.refiner is not None and self.conf >= cfg.update_conf:
+            q = self.refiner(frame, out)
+            if q is not None:
+                a = cfg.refine_lr
+                self.w_px = float(np.clip((1 - a) * self.w_px + a * q[2], self.w0 / lim, self.w0 * lim))
+                self.h_px = float(np.clip((1 - a) * self.h_px + a * q[3], self.h0 / lim, self.h0 * lim))
+                out = q  # report the refined box; the classifier keeps its own centre
 
         if self.conf >= cfg.update_conf:
             A, b = self._normal(zi, self._label(dx, dy, s_side, self.w_px, self.h_px))
@@ -255,7 +307,7 @@ class ZoomTracker:
             self.T = F.normalize((1 - cfg.template_lr) * self.T + cfg.template_lr * self._template(zi, dx, dy, s_side), dim=1)
             if self.t % cfg.update_every == 0:
                 self._solve()
-        return self.box(), self.conf, False
+        return (out if self.refiner is not None else self.box()), self.conf, False
 
     def box(self):
         return self.cx - self.w_px / 2, self.cy - self.h_px / 2, self.w_px, self.h_px

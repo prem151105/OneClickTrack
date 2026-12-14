@@ -64,3 +64,39 @@ def load_otb(root: str | Path, names: list[str] | None = None, verbose: bool = T
                 print(f"[otb] {name}: aligned frames/annotations to {len(frames)}")
         seqs.append(Sequence(name, [str(p) for p in frames], gt))
     return seqs
+
+
+def load_uav123(root: str | Path, verbose: bool = True) -> list[Sequence]:
+    """UAV123: anno/UAV123/<name>.txt, data_seq/UAV123/<folder>/000001.jpg and configSeqs.m (frame ranges).
+
+    Several sequences are sub-ranges of one image folder (bird1_1, bird1_2 ...); configSeqs.m gives the range.
+    """
+    def shallow(pattern, depth=5):
+        for d in range(depth):
+            hit = sorted(Path(root).glob("*/" * d + pattern))
+            if hit:
+                return hit
+        return []
+
+    annos = [p for p in shallow("anno/UAV123/*.txt")]
+    img_root = shallow("data_seq/UAV123")[0]
+    ranges = {}
+    for cfg in shallow("configSeqs.m"):
+        pat = r"'name'\s*,\s*'([^']+)'\s*,\s*'path'\s*,\s*'([^']+)'\s*,\s*'startFrame'\s*,\s*(\d+)\s*,\s*'endFrame'\s*,\s*(\d+)"
+        for n, path, a, b in re.findall(pat, cfg.read_text(errors="ignore")):
+            ranges.setdefault(n, []).append((re.split(r"[\\/]+", path.strip("\\/"))[-1], int(a), int(b)))
+    listing, seqs = {}, []
+    for p in annos:
+        gt = read_boxes(p)
+        for folder, a, b in ranges.get(p.stem, []) + [(p.stem, 1, len(gt))]:
+            if b - a + 1 != len(gt) or not (img_root / folder).is_dir():
+                continue
+            if folder not in listing:
+                listing[folder] = sorted(f for f in (img_root / folder).iterdir() if f.suffix.lower() in IMG_EXT)
+            if len(listing[folder]) >= b:
+                seqs.append(Sequence(p.stem, [str(f) for f in listing[folder][a - 1:b]], gt))
+                break
+        else:
+            if verbose:
+                print(f"[uav123] {p.stem}: skipped (frames and annotations do not match)")
+    return seqs

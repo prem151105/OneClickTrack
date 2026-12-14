@@ -33,14 +33,15 @@ def _worker(rank, queue, args, configs):
     torch.set_num_threads(1)
     cv2.setNumThreads(1)
     dev = f"cuda:{rank % torch.cuda.device_count()}" if torch.cuda.is_available() else "cpu"
-    bbs = {}
+    bbs, sam = {}, None
     while True:
         item = queue.get()
         if item is None:
             return
         name, files, gt = item
-        frames = [cv2.imread(f) for f in files]
-        line = [f"{name} ({len(frames)})"]
+        # long HD sequences do not fit in memory once per worker: decode on demand for them
+        frames = [cv2.imread(f) for f in files] if len(files) < 500 else None
+        line = [f"{name} ({len(files)})"]
         for cname, over in configs.items():
             f = Path(args.out) / cname / f"{name}.txt"
             if f.exists():
@@ -51,15 +52,22 @@ def _worker(rank, queue, args, configs):
                 if model not in bbs:
                     bbs[model] = Backbone(model, 384, dev)
                 over = {k: tuple(v) if isinstance(v, list) else v for k, v in over.items()}
-                t = time.time()
-                trk = ZoomTracker(bbs[model], ZoomConfig(**over))
-                trk.init(frames[0], gt[0])
-                out = [gt[0]] + [trk.update(fr)[0] for fr in frames[1:]]
-                dt = time.time() - t
+                if over.get("refine") and sam is None:
+                    from ..refine import SamRefiner
+                    sam = SamRefiner(dev)
+                trk, out, dt = ZoomTracker(bbs[model], ZoomConfig(**over), sam), [gt[0]], 0.0
+                for i, path in enumerate(files):
+                    fr = frames[i] if frames else cv2.imread(path)
+                    t = time.time()
+                    if i == 0:
+                        trk.init(fr, gt[0])
+                    else:
+                        out.append(trk.update(fr)[0])
+                    dt += time.time() - t
                 f.parent.mkdir(parents=True, exist_ok=True)
                 np.savetxt(f, np.array(out, float), fmt="%.2f", delimiter=",")
-                f.with_suffix(".json").write_text(json.dumps({"frames": len(frames), "seconds": dt}))
-                line.append(f"{len(frames) / dt:.0f}")
+                f.with_suffix(".json").write_text(json.dumps({"frames": len(files), "seconds": dt}))
+                line.append(f"{len(files) / dt:.0f}")
             except Exception:  # noqa: BLE001 - one failing configuration must not stop the sweep
                 print(f"FAILED {cname} {name}\n{traceback.format_exc()}", flush=True)
         print(" ".join(line), flush=True)
@@ -89,19 +97,20 @@ def score(out, seqs, configs, tag="all"):
 def main(argv=None):
     import torch.multiprocessing as mp
 
-    from .datasets import load_otb
+    from .datasets import load_otb, load_uav123
 
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--root", required=True)
     p.add_argument("--configs", required=True)
     p.add_argument("--out", default="results/sweep")
     p.add_argument("--split", choices=["dev", "test", "all"], default="dev")
+    p.add_argument("--dataset", choices=["otb", "uav123"], default="otb")
     p.add_argument("--max-frames", type=int, default=0)
     p.add_argument("--workers", type=int, default=4)
     args = p.parse_args(argv)
     configs = json.loads(Path(args.configs).read_text())
-    seqs = load_otb(args.root, verbose=False)
-    if args.split != "all":
+    seqs = load_otb(args.root, verbose=False) if args.dataset == "otb" else load_uav123(args.root)
+    if args.dataset == "otb" and args.split != "all":
         seqs = [s for s in seqs if (s.name in DEV) == (args.split == "dev")]
     for s in seqs:
         if args.max_frames:
@@ -118,6 +127,9 @@ def main(argv=None):
         x.start()
     for x in ps:
         x.join()
+    if args.dataset != "otb":
+        score(args.out, seqs, configs, args.dataset)
+        return
     for tag in ("dev", "test"):
         part = [s for s in seqs if (s.name in DEV) == (tag == "dev")]
         if part:
