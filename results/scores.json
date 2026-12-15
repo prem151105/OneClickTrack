@@ -168,6 +168,11 @@
    "AUC": 31.7,
    "Precision@20px": 49.8,
    "NormPrecision@0.2": 33.6
+  },
+  "sam2.1-b+": {
+   "AUC": 64.9,
+   "Precision@20px": 82.5,
+   "NormPrecision@0.2": 76.4
   }
  }
 }

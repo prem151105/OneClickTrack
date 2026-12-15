@@ -56,6 +56,7 @@ P@20 = centre within 20 pixels.
 
 | Tracker | AUC | P@20 |
 |---|---|---|
+| SAM 2.1 (hiera-base-plus) | **64.9** | **82.5** |
 | **OneClickTrack** | **48.8** | **74.4** |
 | OpenCV CSRT | 41.3 | 62.4 |
 | OpenCV MIL | 31.7 | 49.8 |
